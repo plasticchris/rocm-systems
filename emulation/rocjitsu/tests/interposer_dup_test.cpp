@@ -1149,6 +1149,78 @@ TEST(InterposerSyncobjTest, TimelineWaitReturnsEintrForSignal) {
   EXPECT_EQ(close(kfd), 0);
 }
 
+// The atfork prepare handler exists for exactly this shape: fork() racing OTHER
+// threads that are inside interposer critical sections. Without it the child
+// inherits a lock whose owner does not exist there and deadlocks before it can do
+// anything -- including exec. Hammer the interposed paths that take init_mutex_,
+// fd_mutex_, drm_fd_lifecycle_mutex_ and publish_mutex_ from several threads while
+// forking repeatedly, and require every child to make progress.
+TEST(InterposerForkTest, ForkWhileOtherThreadsHoldInterposerLocks) {
+#if defined(__SANITIZE_THREAD__) || (defined(__has_feature) && __has_feature(thread_sanitizer))
+  // ThreadSanitizer refuses to start threads after a multi-threaded fork ("Dying"),
+  // which is precisely what the child does here when it opens KFD and the VM engine
+  // thread starts. That is a limitation of the runtime, not of the code under test,
+  // and the property being checked (no deadlock on an inherited lock) is not one
+  // TSan can observe anyway.
+  GTEST_SKIP() << "multi-threaded fork is unsupported under ThreadSanitizer";
+#endif
+  int kfd = open_kfd();
+  ASSERT_GE(kfd, 0);
+  ASSERT_TRUE(kfd_version_ok(kfd));
+
+  std::atomic<bool> stop{false};
+  std::vector<std::thread> churn;
+  // dup/close hammer init_mutex_ + fd_mutex_ + drm_fd_lifecycle_mutex_.
+  for (int i = 0; i < 4; ++i) {
+    churn.emplace_back([&] {
+      while (!stop.load(std::memory_order_acquire)) {
+        int d = dup(kfd);
+        if (d >= 0)
+          close(d);
+      }
+    });
+  }
+  // sysfs redirection hammers the publish_mutex_ read path.
+  for (int i = 0; i < 2; ++i) {
+    churn.emplace_back([&] {
+      while (!stop.load(std::memory_order_acquire)) {
+        struct stat st {};
+        stat("/sys/class/kfd/kfd/topology/nodes/0/properties", &st);
+      }
+    });
+  }
+
+  for (int round = 0; round < 24; ++round) {
+    const pid_t child = fork();
+    ASSERT_GE(child, 0) << "fork failed: " << std::strerror(errno);
+    if (child == 0) {
+      // A deadlock on an inherited lock shows up as the alarm firing rather than a
+      // clean exit, so this doubles as the liveness assertion.
+      alarm(10);
+      int child_kfd = open_kfd();
+      if (child_kfd < 0 || !kfd_version_ok(child_kfd))
+        _exit(1);
+      int child_dup = dup(child_kfd);
+      if (child_dup < 0)
+        _exit(2);
+      close(child_dup);
+      close(child_kfd);
+      _exit(0);
+    }
+    int status = 0;
+    ASSERT_EQ(waitpid(child, &status, 0), child);
+    ASSERT_TRUE(WIFEXITED(status))
+        << "round " << round << ": child did not exit cleanly (likely deadlocked on an "
+        << "interposer lock inherited from a thread that does not exist in the child)";
+    EXPECT_EQ(WEXITSTATUS(status), 0) << "round " << round;
+  }
+
+  stop.store(true, std::memory_order_release);
+  for (auto &t : churn)
+    t.join();
+  EXPECT_EQ(close(kfd), 0);
+}
+
 TEST(InterposerSyncobjTest, ForkedChildReinitializesTimelineFutexState) {
   int kfd = open_kfd();
   ASSERT_GE(kfd, 0);

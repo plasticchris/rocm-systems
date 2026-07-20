@@ -1444,6 +1444,11 @@ rj_add_interposer_test_suite(
 )
 
 rj_add_interposer_test_suite(
+    InterposerForkTest
+    ForkWhileOtherThreadsHoldInterposerLocks
+)
+
+rj_add_interposer_test_suite(
     InterposerGemTest
     GemNamespaceIsPrivateButSharedByDuplicates
     IndependentDrmFilesRejectOverlappingMappings

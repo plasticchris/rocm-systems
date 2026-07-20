@@ -7,6 +7,8 @@
 #ifndef ROCJITSU_KMD_LINUX_LIBC_PASSTHROUGH_H_
 #define ROCJITSU_KMD_LINUX_LIBC_PASSTHROUGH_H_
 
+#include "util/unique_handle.h"
+
 #include <cstddef>
 #include <cstdio>
 #include <dirent.h>
@@ -62,6 +64,33 @@ private:
 
 /// @brief Return the process-wide libc pass-through table.
 LibcPassthrough &libc_passthrough();
+
+/// @brief UniqueHandle traits that close through the libc pass-through table.
+/// @details The interposer and the drivers link into ONE DSO, and the interposer
+/// exports close() with default visibility, so a bare ::close() from driver code
+/// binds to the interposer's own hook, which classifies the fd against the active
+/// driver and can reach init_mutex_ via release_local_open(). Driver code reached
+/// through an interposed ioctl/mmap would then re-enter the interposer while it is
+/// mid-dispatch, on an fd the interposer knows nothing about. Every fd OWNED BY A
+/// DRIVER therefore uses UniqueDriverFd, never util::UniqueHandle, keeping "the
+/// driver never re-enters the interposer" total. Same rationale as
+/// safe_fstat()/safe_fcntl().
+struct PassthroughFdTraits {
+  using handle_type = int;
+
+  static handle_type invalid() noexcept { return -1; }
+  static bool is_valid(handle_type fd) noexcept { return fd >= 0; }
+  static void close(handle_type fd) noexcept {
+    // The table is unresolved until resolve() runs. These traits are reachable from
+    // any driver TU, so fall back to ::close rather than calling a null pointer;
+    // that path can only be taken before the interposer is live, so it cannot
+    // re-enter the hook this type exists to avoid.
+    auto *real_close = libc_passthrough().close;
+    static_cast<void>(real_close ? real_close(fd) : ::close(fd));
+  }
+};
+
+using UniqueDriverFd = util::BasicUniqueHandle<PassthroughFdTraits>;
 
 } // namespace rocjitsu
 

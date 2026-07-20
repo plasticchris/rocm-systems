@@ -12,9 +12,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <dirent.h>
 #include <fcntl.h>
@@ -560,12 +562,16 @@ GuestKfd::~GuestKfd() {
 }
 
 void GuestKfd::reset_after_fork() {
-  // After fork() only the calling thread survives. If another parent thread was
-  // in an ioctl or close path, mutex_ may be inherited as permanently locked in
-  // the child. Reinitialize it in-place before touching ordinary members; the
-  // child is single-threaded here and the interposer destroys this copy next.
-  new (&mutex_) std::mutex();
+  // mutex_ is deliberately left UNTOUCHED, matching the interposer's fork handler:
+  // under the supported fork-then-exec / single-threaded-fork model the only thread
+  // that survives is the one that called fork(), and it held no interposer or
+  // driver lock while doing so, so mutex_ is provably unlocked and usable as
+  // inherited. Placement-new over a live std::mutex would end its lifetime WITHOUT
+  // running the destructor -- undefined behavior ([basic.life]) -- and would not
+  // repair the data a held lock protected anyway.
   ready_.store(false, std::memory_order_release);
+  // Cancellation is parent-side teardown state that means nothing in the child.
+  hw_closing_.store(false, std::memory_order_release);
   int kfd_fd = real_kfd_fd_.exchange(-1, std::memory_order_acq_rel);
   if (kfd_fd >= 0 && !execution_driver_)
     libc_passthrough().close(kfd_fd);
@@ -712,6 +718,31 @@ bool GuestKfd::retain_local_open() {
   return false;
 }
 
+uint32_t GuestKfd::local_open_ref_count() const {
+  std::lock_guard lock(mutex_);
+  return open_refs_;
+}
+
+void GuestKfd::begin_local_shutdown() {
+  // Release any parked WAIT_EVENTS so it returns and drops the driver snapshot that
+  // would otherwise keep this object alive. Snapshot execution_driver_ under
+  // mutex_, then call with the lock released (its begin_local_shutdown() takes the
+  // simulator's own process mutex; holding GuestKfd::mutex_ across it is
+  // unnecessary). A simulator-backed guest forwards to that driver. A hardware-
+  // backed guest has no execution_driver_ and forwards WAIT_EVENTS to the real
+  // kernel as bounded polls (forward_wait_events_bounded), so set hw_closing_ to
+  // cancel an in-flight poll loop instead.
+  LinuxKfd *execution_driver = nullptr;
+  {
+    std::lock_guard lock(mutex_);
+    execution_driver = execution_driver_;
+  }
+  if (execution_driver)
+    execution_driver->begin_local_shutdown();
+  else
+    hw_closing_.store(true, std::memory_order_release);
+}
+
 LinuxKfd::PrimaryInvalidation GuestKfd::invalidate_primary_fd(int fd) {
   if (fd < 0)
     return PrimaryInvalidation::kNotPrimary;
@@ -802,6 +833,71 @@ int GuestKfd::forward_ioctl(unsigned long request, void *arg) {
     return -1;
   }
   return ret;
+}
+
+int GuestKfd::forward_wait_events_bounded(unsigned long request, void *arg) {
+  int kfd_fd = fd();
+  if (kfd_fd < 0) {
+    errno = ENODEV;
+    return -1;
+  }
+  // Forward a null arg unchanged rather than dereferencing it for the timeout: the
+  // kernel answers it with EFAULT/EINVAL, and the interposer must reproduce that
+  // failure instead of segfaulting inside the caller's ioctl().
+  if (!arg)
+    return forward_ioctl(request, arg);
+  auto *wait_args = static_cast<kfd_ioctl_wait_events_args *>(arg);
+  return wait_events_poll_loop(*wait_args, hw_closing_,
+                               [&] { return forward_ioctl(request, arg); });
+}
+
+int GuestKfd::wait_events_poll_loop(kfd_ioctl_wait_events_args &args,
+                                    const std::atomic<bool> &cancelled,
+                                    const std::function<int()> &poll) {
+  const uint32_t original_timeout = args.timeout;
+
+  // A zero-timeout poll already returns promptly; forward it unchanged.
+  if (original_timeout == 0)
+    return poll();
+
+  // Break a long/indefinite wait into short kernel polls, re-checking the
+  // cancellation flag between iterations so begin_local_shutdown() can cancel it
+  // and the caller's driver snapshot drops. The per-poll timeout bounds how long a
+  // single blocking syscall can hold it. Mirrors RemoteDriver's client-side
+  // WAIT_EVENTS loop.
+  constexpr uint32_t kPollMs = 5;
+  const bool indefinite = original_timeout >= 0xFFFFFFFEu;
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(original_timeout);
+
+  for (;;) {
+    if (cancelled.load(std::memory_order_acquire)) {
+      // Report a benign timeout so the caller re-polls (and observes the driver
+      // going away) rather than treating the cancellation as an event completion.
+      args.timeout = original_timeout;
+      args.wait_result = KFD_IOC_WAIT_RESULT_TIMEOUT;
+      return 0;
+    }
+    // Clamp the slice to what the caller actually has left, so a short wait is not
+    // rounded UP to kPollMs (WAIT_EVENTS(timeout=1) must not block 5 ms). The
+    // deadline is only re-tested after a poll returns, so without this the first
+    // poll alone can overshoot the whole budget.
+    args.timeout = kPollMs;
+    if (!indefinite) {
+      const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+          deadline - std::chrono::steady_clock::now());
+      const auto remaining_ms =
+          remaining.count() > 0 ? static_cast<uint64_t>(remaining.count()) : 0;
+      args.timeout = static_cast<uint32_t>(std::min<uint64_t>(kPollMs, remaining_ms));
+    }
+    int rc = poll();
+    args.timeout = original_timeout;
+    if (rc != 0)
+      return rc;
+    if (args.wait_result != KFD_IOC_WAIT_RESULT_TIMEOUT)
+      return 0;
+    if (!indefinite && std::chrono::steady_clock::now() >= deadline)
+      return 0; // real timeout: leave wait_result == TIMEOUT
+  }
 }
 
 int GuestKfd::get_process_apertures_ioctl(void *arg) {
@@ -1037,6 +1133,14 @@ int GuestKfd::ioctl(unsigned long request, void *arg) {
   case AMDKFD_IOC_SET_XNACK_MODE:
   case AMDKFD_IOC_RUNTIME_ENABLE:
     return forward_ioctl(request, arg);
+  case AMDKFD_IOC_WAIT_EVENTS:
+    // A simulator-backed guest routes WAIT_EVENTS to execution_driver_ (whose own
+    // begin_local_shutdown() wakes it). A hardware-backed guest forwards to the
+    // real kernel, where an indefinite wait would deadlock teardown under the
+    // interposer's driver snapshot alive, so break it into bounded, cancellable polls.
+    if (execution_driver_)
+      return forward_ioctl(request, arg);
+    return forward_wait_events_bounded(request, arg);
   default:
     if (request_targets_guest(request, arg))
       return reject_guest_execution_ioctl(request, arg);
