@@ -772,9 +772,11 @@ hipError_t ihipGetDeviceProperties(hipDeviceProp_tR0600* props, int device) {
   // Mapping HIP array
   deviceProps.deferredMappingHipArraySupported = 0;
   // RDMA options
-  deviceProps.gpuDirectRDMASupported = 0;
-  deviceProps.gpuDirectRDMAFlushWritesOptions = 0;
-  deviceProps.gpuDirectRDMAWritesOrdering = 0;
+  deviceProps.gpuDirectRDMASupported = (info.dmabufSupported_ && info.largeBar_) ? 1 : 0;
+  // Set option if we have a HDP register
+  deviceProps.gpuDirectRDMAFlushWritesOptions =
+      hip::ihipRdmaFlushWritesOptions(info.hdpMemFlushCntl);
+  deviceProps.gpuDirectRDMAWritesOrdering = hip::ihipRdmaWritesOrdering();
   *reinterpret_cast<uint32_t*>(&deviceProps.luid[0]) = info.luidLowPart_;
   *reinterpret_cast<uint32_t*>(&deviceProps.luid[sizeof(uint32_t)]) = info.luidHighPart_;
   deviceProps.luidDeviceNodeMask = info.luidDeviceNodeMask_;
