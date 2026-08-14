@@ -555,6 +555,7 @@ typedef enum hipDeviceAttribute_t {
                                                        ///< (requires DMA-Buf and HIP virtual memory
                                                        ///< management)
   hipDeviceAttributeHandleTypeFabricSupported,   ///< Device supports exporting memory to a fabric handle
+  hipDeviceAttributeHostAllocDmaBufSupported,  ///< Device supports host-allocated DMABuf buffer sharing
   hipDeviceAttributeGPUDirectRDMASupported,  ///< Device supports GPUDirect RDMA APIs
   hipDeviceAttributeGPUDirectRDMAFlushWritesOptions,  ///< Bitmask of
                                                       ///< hipFlushGPUDirectRDMAWritesOptions
@@ -564,7 +565,6 @@ typedef enum hipDeviceAttribute_t {
                                                   ///< giving the scope at which GPUDirect RDMA
                                                   ///< writes are naturally ordered, i.e. visible
                                                   ///< without an explicit flush
-  hipDeviceAttributeHostAllocDmaBufSupported,  ///< Device supports host-allocated DMABuf buffer sharing
 
   hipDeviceAttributeCudaCompatibleEnd = 9999,
   hipDeviceAttributeAmdSpecificBegin = 10000,
