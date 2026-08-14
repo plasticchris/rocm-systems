@@ -564,6 +564,7 @@ typedef enum hipDeviceAttribute_t {
                                                   ///< giving the scope at which GPUDirect RDMA
                                                   ///< writes are naturally ordered, i.e. visible
                                                   ///< without an explicit flush
+  hipDeviceAttributeHostAllocDmaBufSupported,  ///< Device supports host-allocated DMABuf buffer sharing
 
   hipDeviceAttributeCudaCompatibleEnd = 9999,
   hipDeviceAttributeAmdSpecificBegin = 10000,
