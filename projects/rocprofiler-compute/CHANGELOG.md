@@ -7,6 +7,14 @@ Full documentation for ROCm Compute Profiler is available at [https://rocm.docs.
 
 ### Added
 
+* Derived and populated the existing `compute_pc_sample_state` columns
+  `active_thread_percent` and `wave_occupancy_percent` from collected samples,
+  and emitted them in per-kernel ISA CSVs. Both are additionally surfaced in
+  `compute_pc_sampling_summary_view` and `pc_sampling_summary.csv`.
+  `wave_occupancy_percent` is absent for `host_trap`, whose records lack a wave
+  count; `active_thread_percent` may be understated because upstream result JSON
+  floating-point serialization can lose the exact lane-mask bits.
+
 ### Changed
 
 ### Removed
