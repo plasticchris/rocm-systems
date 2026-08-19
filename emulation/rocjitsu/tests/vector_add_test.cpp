@@ -270,11 +270,8 @@ void run_fanout_golden_reference(uint32_t num_threads) {
 
   auto *cp = soc->assign_queue_owner_cp(/*queue_ordinal=*/0);
   ASSERT_NE(cp, nullptr);
-  test::AqlQueue queue(memory, cp, test::AqlQueue::DEFAULT_RING_ADDR,
-                       test::AqlQueue::DEFAULT_RING_SIZE, test::AqlQueue::DEFAULT_READ_PTR_ADDR,
-                       test::AqlQueue::DEFAULT_WRITE_PTR_ADDR,
-                       test::AqlQueue::DEFAULT_DOORBELL_ADDR, /*xcd_fanout=*/true);
-  queue.dispatch(kernel_object, N, WF_SIZE, KERNARG_ADDR);
+  auto queue = test::make_fanout_queue(memory, cp);
+  queue->dispatch(kernel_object, N, WF_SIZE, KERNARG_ADDR);
 
   engine->run();
   soc->flush_all();
@@ -294,6 +291,119 @@ void run_fanout_golden_reference(uint32_t num_threads) {
     }
   }
   EXPECT_EQ(mismatches, 0u) << mismatches << " elements differ (showing first 10)";
+}
+
+// Every fan-out test above writes its inputs before any cache is filled, and
+// AqlQueue::dispatch leaves the packet's acquire scope at NONE, so none of them
+// depends on the peer-side invalidate at all: they would pass with the fence
+// removed. This primes each XCD's L2 with stale inputs first, so a peer that
+// skips the invalidate computes from data that is provably out of date.
+//
+// @param acquire_scope HSA_FENCE_SCOPE_AGENT to fence, HSA_FENCE_SCOPE_NONE for
+// the control that shows the fence is what produced the result.
+// @returns Number of elements that disagree with the golden reference.
+unsigned run_fanout_with_primed_peer_caches(uint32_t acquire_scope) {
+  Executable exec(kernel_path("vector_add"));
+  EXPECT_TRUE(exec.is_valid()) << "Failed to load vector_add.o";
+  auto *co = exec.code_object(ROCJITSU_CODE_TARGET_GFX950, 0);
+  EXPECT_NE(co, nullptr);
+  if (!co)
+    return 0;
+
+  auto loaded = config::load_config(CONFIG_PATH, rocjitsu::kEmbeddedSchema);
+  auto *soc = loaded.soc();
+  auto *memory = loaded.memory();
+  auto engine = std::make_unique<simdojo::SimulationEngine>(loaded.engine_config);
+  engine->topology().set_root(loaded.take_root());
+  loaded.wire_links(engine->topology());
+  engine->create();
+
+  co->load_to_memory(memory, KD_ADDR);
+  uint64_t kernel_object = KD_ADDR + co->kernel_descriptor_offset("vector_add");
+
+  const size_t vec_bytes = N * sizeof(float);
+  std::vector<float> stale(N, -1.0f);
+  std::vector<float> A(N), B(N), C_expected(N);
+  for (uint32_t i = 0; i < N; ++i) {
+    A[i] = static_cast<float>(i % 97) * 0.1f;
+    B[i] = static_cast<float>(i % 61) * 0.2f;
+    C_expected[i] = A[i] + B[i];
+  }
+
+  // 1. Stale inputs reach the backing store.
+  memory->load_image(reinterpret_cast<const uint8_t *>(stale.data()), vec_bytes, A_ADDR);
+  memory->load_image(reinterpret_cast<const uint8_t *>(stale.data()), vec_bytes, B_ADDR);
+  std::vector<float> zeros(N, 0.0f);
+  memory->load_image(reinterpret_cast<const uint8_t *>(zeros.data()), vec_bytes, C_ADDR);
+
+  // 2. Pull them through every XCD's L2, so each one now holds the stale lines.
+  std::vector<uint8_t> sink(vec_bytes);
+  for (uint32_t xi = 0; xi < TOTAL_XCDS; ++xi) {
+    auto *l2 = soc->xcd(xi)->l2_cache();
+    EXPECT_NE(l2, nullptr) << "xcd" << xi << " has no L2 to prime";
+    if (!l2)
+      return 0;
+    l2->read(A_ADDR, sink.data(), static_cast<uint32_t>(vec_bytes));
+    l2->read(B_ADDR, sink.data(), static_cast<uint32_t>(vec_bytes));
+  }
+
+  // 3. Update the backing store behind those caches. Every XCD is now stale.
+  memory->load_image(reinterpret_cast<const uint8_t *>(A.data()), vec_bytes, A_ADDR);
+  memory->load_image(reinterpret_cast<const uint8_t *>(B.data()), vec_bytes, B_ADDR);
+
+  struct {
+    uint64_t A, B, C;
+    uint32_t N;
+  } args = {A_ADDR, B_ADDR, C_ADDR, N};
+  memory->load_image(reinterpret_cast<const uint8_t *>(&args), sizeof(args), KERNARG_ADDR);
+
+  auto *cp = soc->assign_queue_owner_cp(/*queue_ordinal=*/0);
+  EXPECT_NE(cp, nullptr);
+  if (!cp)
+    return 0;
+  auto queue = test::make_fanout_queue(memory, cp);
+
+  // 4. One fanned-out dispatch carrying the requested acquire scope. Only the
+  // owner would invalidate if the fence did not travel with each shard.
+  hsa_kernel_dispatch_packet_t pkt{};
+  pkt.header =
+      HSA_PACKET_TYPE_KERNEL_DISPATCH | (acquire_scope << HSA_PACKET_HEADER_SCACQUIRE_FENCE_SCOPE);
+  pkt.setup = 1;
+  pkt.workgroup_size_x = WF_SIZE;
+  pkt.workgroup_size_y = 1;
+  pkt.workgroup_size_z = 1;
+  pkt.grid_size_x = N;
+  pkt.grid_size_y = 1;
+  pkt.grid_size_z = 1;
+  pkt.kernel_object = kernel_object;
+  pkt.kernarg_address = reinterpret_cast<void *>(KERNARG_ADDR);
+  queue->submit(pkt);
+
+  engine->run();
+  soc->flush_all();
+
+  unsigned mismatches = 0;
+  for (uint32_t i = 0; i < N; ++i) {
+    float actual = std::bit_cast<float>(memory->read32(C_ADDR + i * sizeof(float)));
+    if (std::abs(actual - C_expected[i]) > 1e-6f)
+      ++mismatches;
+  }
+  return mismatches;
+}
+
+// With an agent-scope acquire, every shard invalidates its own XCD's caches on
+// its own thread and reads the updated inputs.
+TEST(VectorAddStressTest, FanoutAgentAcquireReachesEveryXcdsCaches) {
+  EXPECT_EQ(run_fanout_with_primed_peer_caches(HSA_FENCE_SCOPE_AGENT), 0u)
+      << "a peer XCD computed from inputs it had cached before they were updated";
+}
+
+// The control. Without the fence the stale lines survive, so this must NOT come
+// out clean -- otherwise the test above proves nothing about the acquire path
+// and the priming is what is broken.
+TEST(VectorAddStressTest, FanoutWithoutAcquireKeepsStalePeerCaches) {
+  EXPECT_GT(run_fanout_with_primed_peer_caches(HSA_FENCE_SCOPE_NONE), 0u)
+      << "priming did not make any XCD stale, so the acquire test is vacuous";
 }
 
 TEST(VectorAddStressTest, FanoutSingleQueueGoldenReference) {
