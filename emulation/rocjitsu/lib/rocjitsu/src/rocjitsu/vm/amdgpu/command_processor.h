@@ -248,6 +248,29 @@ public:
 
   size_t next_cu_index() const { return next_cu_; }
 
+  /// @brief Hardware queues registered with this CP, including fan-out replicas.
+  ///
+  /// @details Test-only. Whether a queue is present here as an owner or as a
+  /// replica is an internal placement detail, not something production code
+  /// should branch on.
+  size_t registered_queue_count_for_test() const {
+    std::lock_guard<std::recursive_mutex> lock(hw_queue_mutex_);
+    return hw_queues_.size();
+  }
+
+  /// @brief Queues this CP owns, excluding fan-out replicas.
+  ///
+  /// @details Test-only. Replication makes every CP hold a host-accessible
+  /// queue, so this is the count that says whether a CP still has a ring of its
+  /// own to poll after another CP's queue is destroyed.
+  size_t owned_queue_count_for_test() const {
+    std::lock_guard<std::recursive_mutex> lock(hw_queue_mutex_);
+    size_t owned = 0;
+    for (const auto &q : hw_queues_)
+      owned += (q.host_accessible && !q.fanout_replica) ? 1 : 0;
+    return owned;
+  }
+
   const std::vector<simdojo::Port *> &dispatch_ports() const { return dispatch_ports_; }
   const std::vector<ComputeUnitCore *> &compute_units() const { return cus_; }
 
@@ -412,9 +435,26 @@ private:
     return total;
   }
 
+  /// @brief Whether any host-accessible queue is registered here, replicas included.
+  ///
+  /// @details Answers whether this CP's lifecycle is anchored by the VM-level
+  /// primary, which a fan-out replica does anchor just as its owner does.
   bool has_kfd_queues() const {
     for (const auto &q : hw_queues_)
       if (q.host_accessible)
+        return true;
+    return false;
+  }
+
+  /// @brief Whether any queue here is one whose doorbell this CP actually polls.
+  ///
+  /// @details A fan-out replica is host-accessible but is never polled: its work
+  /// arrives as dispatch shards from the XCD that owns the queue. Anything scoped
+  /// to the doorbell monitor must ask this rather than has_kfd_queues(), or a CP
+  /// left holding only replicas keeps a monitor alive for a ring it never reads.
+  bool polls_kfd_queues() const {
+    for (const auto &q : hw_queues_)
+      if (q.host_accessible && !q.fanout_replica)
         return true;
     return false;
   }
@@ -490,7 +530,7 @@ private:
   std::unordered_map<uint64_t, ClusterBarrierState> cluster_barriers_;
 
   simdojo::Event doorbell_event_{this, simdojo::EventType::TIMER_CALLBACK};
-  std::recursive_mutex hw_queue_mutex_;
+  mutable std::recursive_mutex hw_queue_mutex_;
 
   std::shared_ptr<ExecutionPluginGroup> plugin_group_ = ExecutionPluginGroup::empty_group();
 
