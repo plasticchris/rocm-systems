@@ -601,6 +601,15 @@ size_t rcclHierarchicalTempBufferSize(int nNodes, bool allGather, bool reduceSca
   return std::max(agThreshold, rsThreshold);
 }
 
+size_t rcclHierarchicalAllGatherThreshold(int nNodes, const char* archName, int localRanks,
+                                          int minLocalNetDeviceCount) {
+  size_t threshold = rcclHierarchicalTempBufferSize(nNodes, /*allGather=*/true, /*reduceScatter=*/false);
+  if (IsArchMatch(archName, "gfx942") && localRanks == 8 && minLocalNetDeviceCount == 4) {
+    threshold = std::min(threshold, static_cast<size_t>(HIERARCHICAL_TEMP_BUFFER_SIZE / 4)); // 32MB
+  }
+  return threshold;
+}
+
 RCCL_PARAM(HierarchicalAllGather, "HIERARCHICAL_ALLGATHER", 1);
 
 bool rcclUseHierarchicalAllGather(struct ncclComm* comm, size_t msgSize) {
@@ -608,8 +617,7 @@ bool rcclUseHierarchicalAllGather(struct ncclComm* comm, size_t msgSize) {
   if (rcclParamHierarchicalAllGather() != 1) return false;
   if (!comm->hierarchicalCommsInitialized) return false;
 
-  size_t threshold = rcclHierarchicalTempBufferSize(comm->nNodes, /*allGather=*/true, /*reduceScatter=*/false);
-  return threshold > 0 && msgSize <= threshold;
+  return comm->hierarchicalAllGatherThreshold > 0 && msgSize <= comm->hierarchicalAllGatherThreshold;
 }
 
 bool rcclUseAllGatherDirect(struct ncclComm* comm, size_t& msgSize) {

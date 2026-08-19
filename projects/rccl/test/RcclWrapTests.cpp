@@ -1523,6 +1523,8 @@ TEST(Rcclwrap, RcclUseHierarchicalAllGatherTests)
                                    /*nRanks=*/8 * tc.nNodes);
                     mockComm->nNodes                       = tc.nNodes;
                     mockComm->hierarchicalCommsInitialized = tc.hierCommsInit;
+                    mockComm->hierarchicalAllGatherThreshold =
+                        rcclHierarchicalTempBufferSize(tc.nNodes, /*allGather=*/true, /*reduceScatter=*/false);
 
                     EXPECT_EQ(rcclUseHierarchicalAllGather(mockComm, tc.msgSize),
                               tc.expected)
@@ -1556,6 +1558,20 @@ TEST(Rcclwrap, RcclUseHierarchicalAllGatherTests)
         << "One or more rcclUseHierarchicalAllGather tests failed";
 
     TEST_INFO("=== Process-Isolated rcclUseHierarchicalAllGather Tests Completed ===");
+}
+
+TEST(Rcclwrap, RcclHierarchicalAllGatherTopologyThresholdTests)
+{
+    const size_t QUARTER = HIERARCHICAL_TEMP_BUFFER_SIZE / 4;
+    const size_t HALF    = HIERARCHICAL_TEMP_BUFFER_SIZE / 2;
+    const size_t FULL    = HIERARCHICAL_TEMP_BUFFER_SIZE;
+
+    EXPECT_EQ(rcclHierarchicalAllGatherThreshold(16, "gfx942", 8, 4), QUARTER);
+    EXPECT_EQ(rcclHierarchicalAllGatherThreshold(32, "gfx942", 8, 4), QUARTER);
+    EXPECT_EQ(rcclHierarchicalAllGatherThreshold(32, "gfx942", 8, 8), FULL);
+    EXPECT_EQ(rcclHierarchicalAllGatherThreshold(32, "gfx950", 8, 4), FULL);
+    EXPECT_EQ(rcclHierarchicalAllGatherThreshold(16, "gfx942", 4, 2), HALF);
+    EXPECT_EQ(rcclHierarchicalAllGatherThreshold(8, "gfx942", 8, 4), QUARTER);
 }
 
 TEST(Rcclwrap, RcclUseHierarchicalReduceScatterTests)
