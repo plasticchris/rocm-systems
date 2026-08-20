@@ -235,6 +235,7 @@ def test_isa_properties_codegen_uses_profile_values(tmp_path):
     output = emit_isa_properties(str(tmp_path), specs).read_text()
 
     assert 'uint32_t max_addressable_vgprs_per_wf = 0;' in output
+    assert 'bool mode_has_gpr_idx_en = false;' in output
     assert 'uint32_t wave_size = 0;' in output
     assert 'uint32_t wave_size_max = 0;' in output
     assert 'uint32_t descriptor_vgpr_count_granule_wave32 = 0;' in output
@@ -244,6 +245,7 @@ def test_isa_properties_codegen_uses_profile_values(tmp_path):
         'case ROCJITSU_CODE_ARCH_CDNA3:\n'
         '    return {\n'
         '        .supports_wgp_mode = false,\n'
+        '        .mode_has_gpr_idx_en = true,\n'
         '        .descriptor_sgpr_count_encoded = true,\n'
         '        .uses_ttmp_workgroup_ids = false,\n'
         '        .uses_cluster_ttmp_workgroup_ids = false,\n'
@@ -258,6 +260,7 @@ def test_isa_properties_codegen_uses_profile_values(tmp_path):
         'case ROCJITSU_CODE_ARCH_RDNA4:\n'
         '    return {\n'
         '        .supports_wgp_mode = true,\n'
+        '        .mode_has_gpr_idx_en = false,\n'
         '        .descriptor_sgpr_count_encoded = false,\n'
         '        .uses_ttmp_workgroup_ids = true,\n'
         '        .uses_cluster_ttmp_workgroup_ids = false,\n'
@@ -272,6 +275,7 @@ def test_isa_properties_codegen_uses_profile_values(tmp_path):
         'case ROCJITSU_CODE_ARCH_CDNA5:\n'
         '    return {\n'
         '        .supports_wgp_mode = false,\n'
+        '        .mode_has_gpr_idx_en = false,\n'
         '        .descriptor_sgpr_count_encoded = false,\n'
         '        .uses_ttmp_workgroup_ids = true,\n'
         '        .uses_cluster_ttmp_workgroup_ids = true,\n'
@@ -351,6 +355,8 @@ def test_gfx1250_operand_execution_backend_uses_separate_source(tmp_path):
     assert '&Operand::simd_vgpr_base_mut_exec' in operand_exec_cpp
     assert 'backend.simd_vgpr_base_mut != nullptr' in operand_exec_cpp
     assert 'backend.simd_notify_read64_mut != nullptr' in operand_exec_cpp
+    assert 'vgpr_msb_role() == amdgpu::VgprMsbRole::None' in operand_exec_cpp
+    assert 'apply_gpr_idx(wf, *off, amdgpu::VgprMsbRole::Dst)' not in operand_exec_cpp
     assert 'execution_backend_registered_' not in operand_exec_cpp
     assert 'rocjitsu/vm/amdgpu/compute_unit.h' in operand_exec_cpp
 
@@ -486,6 +492,9 @@ class TestCdnaProfile:
     def test_waitcnt_lgkmcnt_mask(self):
         assert self.p.waitcnt_lgkmcnt_mask == '0x0F'
 
+    def test_d16_loads_zero_unselected_half(self):
+        assert self.p.d16_loads_zero_unselected_half is True
+
     def test_field_renames_flat(self):
         renames = self.p.field_renames('ENC_FLAT')
         assert renames.get('sve') == 'lds'
@@ -543,6 +552,9 @@ class TestCdna1Profile:
     def test_wave_size_inherited(self):
         assert self.p.wave_size == 64
 
+    def test_d16_loads_preserve_unselected_half(self):
+        assert self.p.d16_loads_zero_unselected_half is False
+
 
 class TestCdna2Profile:
     """Cdna2Profile: AccVGPR base 512, GFX9_GLC coherency, sgpr_pair scratch."""
@@ -561,6 +573,9 @@ class TestCdna2Profile:
 
     def test_flat_scratch_mechanism(self):
         assert self.p.flat_scratch_mechanism == 'sgpr_pair'
+
+    def test_d16_loads_zero_unselected_half(self):
+        assert self.p.d16_loads_zero_unselected_half is True
 
 
 class TestRdna1Profile:
@@ -722,6 +737,9 @@ class TestCdna5Profile:
 
     def test_vgpr_msb_indexing(self):
         assert self.p.uses_vgpr_msb_indexing is True
+
+    def test_d16_loads_zero_unselected_half(self):
+        assert self.p.d16_loads_zero_unselected_half is True
 
     def test_source_split_limits_leave_precommit_margin(self):
         limits = self.p.source_split_max_bytes
