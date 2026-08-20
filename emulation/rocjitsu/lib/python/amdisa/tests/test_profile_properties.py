@@ -33,7 +33,7 @@ from amdisa.isa_profile import (
 
 
 def test_codegen_config_derives_generated_includes_from_isa_output(tmp_path):
-    config = CodegenConfig(isa_output=str(tmp_path))
+    config = CodegenConfig.from_isa_output(str(tmp_path))
 
     assert config.generated_include('cdna4', 'opcodes.h') == (
         f'{tmp_path.as_posix()}/cdna4/opcodes.h'
@@ -42,7 +42,7 @@ def test_codegen_config_derives_generated_includes_from_isa_output(tmp_path):
 
 def test_codegen_config_resolves_relative_out_of_tree_isa_output(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    config = CodegenConfig(isa_output='relative')
+    config = CodegenConfig.from_isa_output('relative')
 
     assert config.generated_include('rdna4', 'vop3.h') == (
         f'{tmp_path.as_posix()}/relative/rdna4/vop3.h'
@@ -52,10 +52,20 @@ def test_codegen_config_resolves_relative_out_of_tree_isa_output(tmp_path, monke
 def test_codegen_config_makes_in_tree_isa_output_include_relative():
     source_root = Path(__file__).resolve().parents[3] / 'rocjitsu/src'
     isa_output = source_root / 'rocjitsu/isa/arch/amdgpu/generated'
-    config = CodegenConfig(isa_output=str(isa_output))
+    config = CodegenConfig.from_isa_output(str(isa_output))
 
     assert config.generated_include('cdna4', 'opcodes.h') == (
         'rocjitsu/isa/arch/amdgpu/generated/cdna4/opcodes.h'
+    )
+
+
+def test_codegen_config_preserves_explicit_generated_include_base(tmp_path):
+    config = CodegenConfig.from_isa_output(
+        str(tmp_path), generated_include_base='stable/generated'
+    )
+
+    assert config.generated_include('rdna4', 'vop3.h') == (
+        'stable/generated/rdna4/vop3.h'
     )
 
 

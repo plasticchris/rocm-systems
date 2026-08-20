@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import InitVar, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 
 AMDGPU_INCLUDE_BASE = 'rocjitsu/isa/arch/amdgpu'
@@ -28,22 +28,25 @@ class CodegenConfig:
     include_base: str = AMDGPU_INCLUDE_BASE
     generated_include_base: str = AMDGPU_GENERATED_INCLUDE_BASE
     unshared_execute_keys: frozenset[tuple[str, str]] = field(default_factory=frozenset)
-    isa_output: InitVar[str | None] = None
 
-    def __post_init__(self, isa_output: str | None) -> None:
-        """Derive the generated include base from the ISA output path."""
-        if not isa_output:
-            return
+    @classmethod
+    def from_isa_output(
+        cls,
+        isa_output: str | None,
+        **kwargs,
+    ) -> 'CodegenConfig':
+        """Create a config with generated includes derived from ISA output."""
+        if not isa_output or 'generated_include_base' in kwargs:
+            return cls(**kwargs)
 
-        output_path = Path(isa_output)
-        resolved_output = output_path.resolve()
+        resolved_output = Path(isa_output).resolve()
         source_root = Path(__file__).resolve().parents[4] / 'lib/rocjitsu/src'
         try:
             include_path = resolved_output.relative_to(source_root)
         except ValueError:
             include_path = resolved_output
 
-        self.generated_include_base = include_path.as_posix()
+        return cls(generated_include_base=include_path.as_posix(), **kwargs)
 
     def handwritten_include(self, *parts: str) -> str:
         """Return an include path rooted in handwritten AMDGPU sources."""
