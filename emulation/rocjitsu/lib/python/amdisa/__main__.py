@@ -264,7 +264,7 @@ def main() -> None:
         'isafile',
         nargs='?',
         default=None,
-        help='XML file with machine-readable AMD GPU ISA specification',
+        help='Single-ISA input as NAME:XML',
     )
     arg_parser.add_argument(
         '--multi',
@@ -301,12 +301,23 @@ def main() -> None:
         return
 
     if not args.isafile:
-        print('error: isafile required in single-ISA mode', file=sys.stderr)
+        print('error: NAME:XML required in single-ISA mode', file=sys.stderr)
         sys.exit(1)
 
-    profile_key = _detect_profile(args.isafile)
+    if ':' not in args.isafile:
+        print(
+            f'error: single-ISA input must be NAME:XML, got: {args.isafile}',
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    name, xml_path = args.isafile.split(':', 1)
+    profile_key = name.replace('.', '_')
+    if profile_key not in _PROFILES:
+        print(f'error: unknown ISA profile: {name}', file=sys.stderr)
+        sys.exit(1)
+
     profile = _PROFILES[profile_key]()
-    isa = Parser(args.isafile, profile).parse()
+    isa = Parser(xml_path, profile).parse()
     semantics = derive_all_semantics(isa)
     config = CodegenConfig(isa_output=args.isa_output)
     if args.gen_isas:

@@ -2106,7 +2106,7 @@ def test_single_isa_generation_emits_shared_execute_header(
         'argv',
         [
             'amdisa',
-            str(_mrisa_dir() / 'amdgpu_isa_cdna1.xml'),
+            f'cdna1:{_mrisa_dir() / "amdgpu_isa_cdna1.xml"}',
             '--isa-output',
             str(output),
         ],
