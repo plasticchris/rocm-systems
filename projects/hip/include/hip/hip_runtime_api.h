@@ -2556,7 +2556,7 @@ hipError_t hipGetDevicePropertiesR0600(hipDeviceProp_tR0600* prop, int deviceId)
 // Deprecate since 600
 #if HIP_FORCE_API_VERSION < 600
 
-hipError_t hipGetDeviceProperties(hipDeviceProp_tR0000* prop, int deviceId);
+hipError_t hipGetDevicePropertiesR0000(hipDeviceProp_tR0000* prop, int deviceId);
 
 #else
 
@@ -2725,7 +2725,7 @@ hipError_t hipChooseDeviceR0600(int* device, const hipDeviceProp_tR0600* prop);
 // Deprecate since 600
 #if HIP_FORCE_API_VERSION < 600
 
-hipError_t hipChooseDevice(int* device, const hipDeviceProp_tR0000* prop);
+hipError_t hipChooseDeviceR0000(int* device, const hipDeviceProp_tR0000* prop);
 
 #else
 
