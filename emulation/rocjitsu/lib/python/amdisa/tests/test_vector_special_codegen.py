@@ -198,6 +198,7 @@ def test_gfx1250_non_true16_simd_probe_can_still_be_shared():
         arch_name='cdna5',
         profile=Cdna5Profile(),
     )
+    codegen.shared_plan = SimpleNamespace()
     mov_b32 = Instruction(
         'V_MOV_B32',
         'ENC_VOP1',

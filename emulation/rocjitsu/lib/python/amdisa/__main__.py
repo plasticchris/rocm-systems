@@ -323,7 +323,6 @@ def main() -> None:
     if args.gen_isas:
         code_gen = CodeGenerator(isa, args.isa_output, semantics, config=config)
         code_gen.gen_all()
-        code_gen._write_shared_execute_templates()
 
 
 if __name__ == '__main__':

@@ -2097,7 +2097,7 @@ def test_relative_isa_output_generated_includes_preprocess(
     _preprocess_generated(tmp_path / 'relative/rdna4/insts.h', rocjitsu_source_root)
 
 
-def test_single_isa_generation_emits_shared_execute_header(
+def test_single_isa_generation_keeps_execute_bodies_local(
     tmp_path, monkeypatch, rocjitsu_source_root
 ):
     output = tmp_path / 'single'
@@ -2114,7 +2114,9 @@ def test_single_isa_generation_emits_shared_execute_header(
 
     amdisa_main()
 
-    assert (output / 'shared/execute_shared.h').is_file()
+    assert not (output / 'shared').exists()
+    source = (output / 'cdna1/vop3p_exec.cpp').read_text()
+    assert 'shared/execute_shared.h' not in source
     _preprocess_generated(output / 'cdna1/vop3p_exec.cpp', rocjitsu_source_root)
 
 
