@@ -10,12 +10,14 @@ Full documentation for ROCm Compute Profiler is available at [https://rocm.docs.
 ### Changed
 
 * Profile mode retains per-process rocpd databases and native counter CSVs under ``out/{pass}/`` instead of converting them to ``results_*.csv.gz``.
-* Analyze mode merges profile artifacts from ``out/`` into ``pmc_perf.csv``. Workloads that still carry ``results_*.csv.gz`` remain readable until golden workloads are regenerated.
+* Analyze mode merges profile artifacts from ``out/`` into ``pmc_perf.csv``.
+* Regenerated MI350 golden workloads (``vcopy``, ``no_roof``, ``vcopy_iteration_multiplexing``) to the ``out/{pass}/`` artifact layout.
 
 ### Removed
 
 * Removed the ``--retain-rocpd-output`` profile option. Per-process ``.db`` files are retained automatically under ``out/``.
 * Removed intermediate ``results_*.csv.gz`` generation during profiling and profile-side native counter injection into rocpd databases.
+* Removed analyze-mode support for legacy ``results_*.csv.gz`` workloads, including the ``concat_result_csvs`` join path.
 
 ### Optimized
 
