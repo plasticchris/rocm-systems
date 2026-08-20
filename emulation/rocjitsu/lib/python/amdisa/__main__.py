@@ -175,12 +175,16 @@ def _run_multi(args) -> None:
         file=sys.stderr,
     )
 
+    config = CodegenConfig.from_isa_output(args.isa_output)
+
     # Generate per-ISA files, accumulating shared execute bodies.
     if args.gen_isas:
         emit_isa_properties(args.isa_output, specs)
         body_variants = _collect_shared_execute_body_variants(specs, plan)
         unshared_keys = _unshared_execute_keys_from_variants(body_variants)
-        config = CodegenConfig(unshared_execute_keys=unshared_keys)
+        config = CodegenConfig.from_isa_output(
+            args.isa_output, unshared_execute_keys=unshared_keys
+        )
         if unshared_keys:
             print(
                 f'Keeping {len(unshared_keys)} arch-dependent shared execute '
@@ -242,7 +246,12 @@ def _run_multi(args) -> None:
                 src_spec, _ = spec_map[src_n]
                 dst_spec, _ = spec_map[dst_n]
                 generate_encoding_translators(
-                    src_spec, dst_spec, src_n, dst_n, dbt_output
+                    src_spec,
+                    dst_spec,
+                    src_n,
+                    dst_n,
+                    dbt_output,
+                    config=config,
                 )
 
 
@@ -299,7 +308,7 @@ def main() -> None:
     profile = _PROFILES[profile_key]()
     isa = Parser(args.isafile, profile).parse()
     semantics = derive_all_semantics(isa)
-    config = CodegenConfig()
+    config = CodegenConfig.from_isa_output(args.isa_output)
     if args.gen_isas:
         code_gen = CodeGenerator(isa, args.isa_output, semantics, config=config)
         code_gen.gen_all()

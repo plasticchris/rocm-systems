@@ -32,6 +32,24 @@ from amdisa.isa_profile import (
 )
 
 
+def test_codegen_config_derives_generated_includes_from_isa_output(tmp_path):
+    config = CodegenConfig.from_isa_output(str(tmp_path))
+
+    assert config.generated_include('cdna4', 'opcodes.h') == (
+        f'{tmp_path.as_posix()}/cdna4/opcodes.h'
+    )
+
+
+def test_codegen_config_makes_in_tree_isa_output_include_relative():
+    source_root = Path(__file__).resolve().parents[3] / 'rocjitsu/src'
+    isa_output = source_root / 'rocjitsu/isa/arch/amdgpu/generated'
+    config = CodegenConfig.from_isa_output(str(isa_output))
+
+    assert config.generated_include('cdna4', 'opcodes.h') == (
+        'rocjitsu/isa/arch/amdgpu/generated/cdna4/opcodes.h'
+    )
+
+
 @pytest.mark.parametrize(
     ('profile', 'expected'),
     [

@@ -2030,8 +2030,10 @@ def test_local_true16_vop3_probe_uses_scoped_dpp_binding(tmp_path):
     _run_multi(args)
 
     rdna4_vop3 = (tmp_path / 'rdna4' / 'vop3_exec.cpp').read_text()
+    rdna4_insts = (tmp_path / 'rdna4' / 'insts.h').read_text()
     ceil_body = _generated_method_body(rdna4_vop3, 'VCeilF16Vop3', 'VTruncF16Vop3')
 
+    assert f'#include "{tmp_path.as_posix()}/rdna4/' in rdna4_insts
     assert 'ROCJITSU_TRY_SIMD_VOP3_UNARY_TRUE16_FP16' in ceil_body
     assert 'read_vop3_true16_src(src0, wf, lane, opsel, 0)' in ceil_body
     assert 'write_vop3_true16_dst(vdst, wf, lane, opsel,' in ceil_body
