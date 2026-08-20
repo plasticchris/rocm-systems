@@ -4,6 +4,9 @@
 import xml.etree.ElementTree as elem_tree
 import os
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +16,7 @@ from amdisa.__main__ import (
     _collect_shared_execute_body_variants,
     _run_multi,
     _unshared_execute_keys_from_variants,
+    main as amdisa_main,
 )
 from amdisa.codegen import CodeGenerator
 from amdisa.codegen.config import CodegenConfig
@@ -85,6 +89,39 @@ def amdgpu_root(rocjitsu_source_root: Path) -> Path:
 @pytest.fixture
 def amdgpu_generated_root(amdgpu_root: Path) -> Path:
     return amdgpu_root / 'generated'
+
+
+def _preprocess_generated(path: Path, rocjitsu_source_root: Path) -> None:
+    compiler = next(
+        (
+            candidate
+            for name in ('clang++', 'g++', 'c++')
+            if (candidate := shutil.which(name))
+        ),
+        None,
+    )
+    if compiler is None:
+        pytest.skip('C++ compiler is required for preprocessing regression test')
+
+    include_dirs = (
+        rocjitsu_source_root / 'lib/rocjitsu/include',
+        rocjitsu_source_root / 'lib/rocjitsu/src',
+        rocjitsu_source_root / 'lib/util/include',
+        rocjitsu_source_root / 'lib/simdojo/include',
+        rocjitsu_source_root / 'lib/rocjitsu/external_headers/hsa_headers',
+    )
+    command = [compiler, '-std=c++20', '-E', '-x', 'c++', str(path)]
+    for include_dir in include_dirs:
+        command.extend(('-I', str(include_dir)))
+
+    result = subprocess.run(
+        command,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.fixture
@@ -2042,6 +2079,43 @@ def test_local_true16_vop3_probe_uses_scoped_dpp_binding(tmp_path):
     assert ceil_body.index(
         'ROCJITSU_TRY_SIMD_VOP3_UNARY_TRUE16_FP16'
     ) < ceil_body.index('read_vop3_true16_src(src0, wf, lane, opsel, 0)')
+
+
+def test_relative_isa_output_generated_includes_preprocess(
+    tmp_path, monkeypatch, rocjitsu_source_root
+):
+    monkeypatch.chdir(tmp_path)
+    args = SimpleNamespace(
+        multi=[f'rdna4:{_mrisa_dir() / "amdgpu_isa_rdna4.xml"}'],
+        gen_isas=True,
+        gen_dbt=False,
+        isa_output='relative',
+        dbt_output=None,
+    )
+    _run_multi(args)
+
+    _preprocess_generated(tmp_path / 'relative/rdna4/insts.h', rocjitsu_source_root)
+
+
+def test_single_isa_generation_emits_shared_execute_header(
+    tmp_path, monkeypatch, rocjitsu_source_root
+):
+    output = tmp_path / 'single'
+    monkeypatch.setattr(
+        sys,
+        'argv',
+        [
+            'amdisa',
+            str(_mrisa_dir() / 'amdgpu_isa_cdna1.xml'),
+            '--isa-output',
+            str(output),
+        ],
+    )
+
+    amdisa_main()
+
+    assert (output / 'shared/execute_shared.h').is_file()
+    _preprocess_generated(output / 'cdna1/vop3p_exec.cpp', rocjitsu_source_root)
 
 
 def test_single_isa_cdna1_sources_include_simd_glue_once(tmp_path):

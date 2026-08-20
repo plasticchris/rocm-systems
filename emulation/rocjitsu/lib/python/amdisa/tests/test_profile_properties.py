@@ -40,6 +40,15 @@ def test_codegen_config_derives_generated_includes_from_isa_output(tmp_path):
     )
 
 
+def test_codegen_config_resolves_relative_out_of_tree_isa_output(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    config = CodegenConfig(isa_output='relative')
+
+    assert config.generated_include('rdna4', 'vop3.h') == (
+        f'{tmp_path.as_posix()}/relative/rdna4/vop3.h'
+    )
+
+
 def test_codegen_config_makes_in_tree_isa_output_include_relative():
     source_root = Path(__file__).resolve().parents[3] / 'rocjitsu/src'
     isa_output = source_root / 'rocjitsu/isa/arch/amdgpu/generated'

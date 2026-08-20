@@ -41,7 +41,7 @@ class CodegenConfig:
         try:
             include_path = resolved_output.relative_to(source_root)
         except ValueError:
-            include_path = output_path
+            include_path = resolved_output
 
         self.generated_include_base = include_path.as_posix()
 
