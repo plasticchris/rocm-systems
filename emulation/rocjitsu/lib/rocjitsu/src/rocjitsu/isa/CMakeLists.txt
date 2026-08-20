@@ -15,6 +15,12 @@ set(RJ_AMDGPU_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/arch/amdgpu/generated")
 function(rj_add_split_amdgpu_isa_library arch)
     set(_target rocjitsu_isa_${arch})
     set(_generated_dir "${RJ_AMDGPU_GENERATED_DIR}/${arch}")
+    file(
+        RELATIVE_PATH
+        _provider_include_dir
+        "${ROCJITSU_SRC_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
 
     file(GLOB _model_sources CONFIGURE_DEPENDS "${_generated_dir}/*.cpp")
     list(FILTER _model_sources EXCLUDE REGEX "_exec.*\\.cpp$")
@@ -43,12 +49,12 @@ function(rj_add_split_amdgpu_isa_library arch)
 
     rj_add_isa_target_provider(
         ${_target}
-        HEADER rocjitsu/isa/arch/amdgpu/${arch}/target_provider.h
+        HEADER ${_provider_include_dir}/target_provider.h
         BUILTIN
     )
     rj_add_isa_target_provider(
         ${_target}_model
-        HEADER rocjitsu/isa/arch/amdgpu/${arch}/model_target_provider.h
+        HEADER ${_provider_include_dir}/model_target_provider.h
     )
     set_property(
         GLOBAL
