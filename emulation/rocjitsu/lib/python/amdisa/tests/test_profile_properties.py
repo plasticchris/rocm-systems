@@ -14,7 +14,7 @@ from amdisa.codegen._generator import (
     _SourceImplUnit,
 )
 from amdisa.codegen.config import CodegenConfig
-from amdisa.__main__ import _detect_profile
+from amdisa.__main__ import _detect_profile, _resolve_profile_key
 from amdisa.gpuisa import InstEncoding, Instruction, MicrocodeField
 from amdisa.isa_properties_codegen import emit_isa_properties
 from amdisa.isa_profile import (
@@ -67,6 +67,23 @@ def test_codegen_config_preserves_explicit_generated_include_base(tmp_path):
     assert config.generated_include('rdna4', 'vop3.h') == (
         'stable/generated/rdna4/vop3.h'
     )
+
+
+@pytest.mark.parametrize('name', ['rdna3.5', 'rdna3_5'])
+def test_resolve_profile_key_accepts_rdna3_5_aliases(name, tmp_path):
+    xml = tmp_path / 'unused.xml'
+
+    assert _resolve_profile_key(name, str(xml)) == 'rdna3.5'
+
+
+def test_resolve_profile_key_detects_bare_xml(tmp_path):
+    xml = tmp_path / 'isa.xml'
+    xml.write_text(
+        '<Spec><ISA><Architecture><ArchitectureName>AMD CDNA 4'
+        '</ArchitectureName></Architecture></ISA></Spec>'
+    )
+
+    assert _resolve_profile_key(None, str(xml)) == 'cdna4'
 
 
 @pytest.mark.parametrize(

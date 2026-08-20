@@ -2097,16 +2097,19 @@ def test_relative_isa_output_generated_includes_preprocess(
     _preprocess_generated(tmp_path / 'relative/rdna4/insts.h', rocjitsu_source_root)
 
 
+@pytest.mark.parametrize('named_input', [False, True])
 def test_single_isa_generation_keeps_execute_bodies_local(
-    tmp_path, monkeypatch, rocjitsu_source_root
+    tmp_path, monkeypatch, rocjitsu_source_root, named_input
 ):
     output = tmp_path / 'single'
+    xml_path = _mrisa_dir() / 'amdgpu_isa_cdna1.xml'
+    isa_input = f'cdna1:{xml_path}' if named_input else str(xml_path)
     monkeypatch.setattr(
         sys,
         'argv',
         [
             'amdisa',
-            f'cdna1:{_mrisa_dir() / "amdgpu_isa_cdna1.xml"}',
+            isa_input,
             '--isa-output',
             str(output),
         ],

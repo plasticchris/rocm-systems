@@ -68,12 +68,12 @@ decode/encode functions and neutral field structs are auto-generated.
 
 ```
 python -m amdisa [--multi NAME:XML ...] [--gen-isas] [--gen-dbt]
-                 [--isa-output DIR] [--dbt-output DIR] [NAME:XML]
+                 [--isa-output DIR] [--dbt-output DIR] [XML | NAME:XML]
 ```
 
 | Option | Description |
 |---|---|
-| `NAME:XML` | Single-ISA profile name and machine-readable ISA XML path |
+| `XML` or `NAME:XML` | Single-ISA XML path, optionally with an explicit profile name |
 | `--multi NAME:XML ...` | Multi-ISA mode: parse all XMLs and generate shared execute templates |
 | `--gen-isas` | Generate ISA C++ files (decoders, encodings, execute bodies) |
 | `--gen-dbt` | Generate DBT legalization tables and encoding translators |

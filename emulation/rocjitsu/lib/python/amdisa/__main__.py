@@ -146,6 +146,15 @@ def _detect_profile(isa_xml: str) -> str:
     return 'cdna'
 
 
+def _resolve_profile_key(name: str | None, xml_path: str) -> str:
+    """Resolve an optional CLI profile name, falling back to XML detection."""
+    if name:
+        for candidate in (name, name.replace('.', '_'), name.replace('_', '.')):
+            if candidate in _PROFILES:
+                return candidate
+    return _detect_profile(xml_path)
+
+
 def _run_multi(args) -> None:
     """Multi-ISA mode: parse all XMLs, run CrossIsaAnalyzer, generate shared + per-ISA."""
     specs = []
@@ -157,9 +166,7 @@ def _run_multi(args) -> None:
             )
             sys.exit(1)
         name, xml_path = entry.split(':', 1)
-        profile_key = name.replace('.', '_')
-        if profile_key not in _PROFILES:
-            profile_key = _detect_profile(xml_path)
+        profile_key = _resolve_profile_key(name, xml_path)
         profile = _PROFILES[profile_key]()
         spec = Parser(xml_path, profile).parse()
         sem = derive_all_semantics(spec)
@@ -264,7 +271,7 @@ def main() -> None:
         'isafile',
         nargs='?',
         default=None,
-        help='Single-ISA input as NAME:XML',
+        help='Single-ISA input as XML or NAME:XML',
     )
     arg_parser.add_argument(
         '--multi',
@@ -301,21 +308,15 @@ def main() -> None:
         return
 
     if not args.isafile:
-        print('error: NAME:XML required in single-ISA mode', file=sys.stderr)
+        print('error: XML or NAME:XML required in single-ISA mode', file=sys.stderr)
         sys.exit(1)
 
-    if ':' not in args.isafile:
-        print(
-            f'error: single-ISA input must be NAME:XML, got: {args.isafile}',
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    name, xml_path = args.isafile.split(':', 1)
-    profile_key = name.replace('.', '_')
-    if profile_key not in _PROFILES:
-        print(f'error: unknown ISA profile: {name}', file=sys.stderr)
-        sys.exit(1)
+    if ':' in args.isafile:
+        name, xml_path = args.isafile.split(':', 1)
+    else:
+        name, xml_path = None, args.isafile
 
+    profile_key = _resolve_profile_key(name, xml_path)
     profile = _PROFILES[profile_key]()
     isa = Parser(xml_path, profile).parse()
     semantics = derive_all_semantics(isa)
