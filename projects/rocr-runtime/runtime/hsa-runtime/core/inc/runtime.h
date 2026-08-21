@@ -47,6 +47,7 @@
 
 #include <vector>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <tuple>
 #include <utility>
@@ -600,6 +601,7 @@ class Runtime {
     std::vector<HsaEvent*> hsa_events_; //!< A list of HSA events for KFD wait
     std::vector<uint64_t> age_;         //!< The age list for KFD wait
     std::vector<void*> arg_;
+    std::unordered_map<HsaEvent*, uint64_t> age_by_event_;
   };
 
   // Event item structure to hold all signal information
