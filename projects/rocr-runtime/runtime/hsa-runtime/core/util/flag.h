@@ -241,6 +241,13 @@ class Flag {
     var = os::GetEnvVar("HSA_ENABLE_MWAITX");
     enable_mwaitx_ = (var == "1") ? true : false;
 
+    // LOCAL: spin budget (us) for BusyWaitSignal waits before falling
+    // back to uSleep. 0 = pure spin (upstream behavior). Set e.g. 100 to free
+    // host cores from long hsa_signal_wait_scacquire (vLLM per-step GPU sync).
+    var = os::GetEnvVar("HSA_SIGNAL_WAIT_SPIN_BUDGET_US");
+    signal_wait_spin_budget_us_ = var.empty() ? 0 : atoi(var.c_str());
+    if (signal_wait_spin_budget_us_ < 0) signal_wait_spin_budget_us_ = 0;
+
     var = os::GetEnvVar("HSA_ENABLE_IPC_MODE_LEGACY");
     enable_ipc_mode_legacy_ = (var == "1") ? true : false;
 
@@ -399,6 +406,8 @@ class Flag {
     return enable_mwaitx_;
   }
 
+  uint32_t signal_wait_spin_budget_us() const { return signal_wait_spin_budget_us_; }
+
   XNACK_REQUEST xnack() const { return xnack_; }
 
   bool debug() const { return debug_; }
@@ -500,6 +509,8 @@ class Flag {
   bool override_cpu_affinity_;
   bool image_print_srd_;
   bool enable_mwaitx_;
+
+  uint32_t signal_wait_spin_budget_us_ = 0;
   bool enable_ipc_mode_legacy_;
   bool wait_any_;
   bool dev_mem_queue_buf_;

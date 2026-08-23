@@ -41,6 +41,8 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #include "core/inc/default_signal.h"
+#include "core/util/os.h"
+#include "core/util/timer.h"
 
 #if defined(__i386__) || defined(__x86_64__)
 #include <mwaitxintrin.h>
@@ -89,6 +91,23 @@ hsa_signal_value_t BusyWaitSignal::WaitRelaxed(hsa_signal_condition_t condition,
   const timer::fast_clock::time_point start_time = timer::fast_clock::now();
   const timer::fast_clock::duration fast_timeout = timer::GetFastTimeout(timeout);
 
+  // LOCAL: spin-then-sleep. For the first `budget` microseconds the
+  // wait spins freely (preserves low-latency short waits: RCCL all-reduce,
+  // SDMA, small D2H copies). After the budget elapses (e.g. a long vLLM
+  // per-step GPU-completion sync that keeps the host thread waiting the entire
+  // time it is in flight), fall back to a real sleep so the host core is freed
+  // instead of burning 100%. Default budget=0 => pure spin (upstream).
+  const uint32_t spin_budget_us =
+      core::Runtime::runtime_singleton_->flag().signal_wait_spin_budget_us();
+
+  const bool do_sleep_fallback = spin_budget_us > 0;
+  const timer::fast_clock::duration spin_budget =
+      do_sleep_fallback
+          ? timer::duration_from_seconds<timer::fast_clock::duration>(
+                double(spin_budget_us) / 1e6)
+          : timer::fast_clock::duration::zero();
+  const int sleep_step_us = 50;
+
   while (true) {
     if (!IsValid()) return 0;
 
@@ -103,6 +122,12 @@ hsa_signal_value_t BusyWaitSignal::WaitRelaxed(hsa_signal_condition_t condition,
     }
 
     timer::CheckAbortTimeout(start_time, signal_abort_timeout);
+
+    if (do_sleep_fallback &&
+        timer::fast_clock::now() - start_time > spin_budget) {
+      rocr::os::uSleep(sleep_step_us);
+      continue;
+    }
 
     if (g_use_mwaitx) {
       // Use timer-enabled mwaitx for busy waiting
