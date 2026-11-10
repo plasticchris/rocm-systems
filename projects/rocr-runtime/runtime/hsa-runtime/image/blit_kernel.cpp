@@ -101,8 +101,10 @@ extern uint8_t ocl_blit_object_gfx1150[];
 extern uint8_t ocl_blit_object_gfx1151[];
 extern uint8_t ocl_blit_object_gfx1152[];
 extern uint8_t ocl_blit_object_gfx1153[];
+#ifndef ROCR_DISABLE_GFX117X_IMAGE_BLIT
 extern uint8_t ocl_blit_object_gfx1170[];
 extern uint8_t ocl_blit_object_gfx1171[];
+#endif
 extern uint8_t ocl_blit_object_gfx1200[];
 extern uint8_t ocl_blit_object_gfx1201[];
 
@@ -1062,10 +1064,12 @@ hsa_status_t BlitKernel::GetPatchedBlitObject(const char* agent_name,
     *blit_code_object = ocl_blit_object_gfx1152;
   } else if (sname == "gfx1153") {
     *blit_code_object = ocl_blit_object_gfx1153;
+#ifndef ROCR_DISABLE_GFX117X_IMAGE_BLIT
   } else if (sname == "gfx1170") {
     *blit_code_object = ocl_blit_object_gfx1170;
   } else if (sname == "gfx1171") {
     *blit_code_object = ocl_blit_object_gfx1171;
+#endif
   } else if (sname == "gfx1200") {
     *blit_code_object = ocl_blit_object_gfx1200;
   } else if (sname == "gfx1201") {

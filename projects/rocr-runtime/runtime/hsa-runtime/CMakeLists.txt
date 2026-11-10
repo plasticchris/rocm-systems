@@ -319,6 +319,22 @@ set (IMAGE_SUPPORT ${IMAGE_SUPPORT} CACHE BOOL "Build with image support (defaul
 
 ## Optional image module defintions.
 if(${IMAGE_SUPPORT})
+  # Opt-in compatibility for toolchains without gfx1170/1171 codegen. These
+  # image-blit paths must be disabled together with the corresponding targets;
+  # unsupported agents return HSA_STATUS_ERROR_INVALID_ISA_NAME rather than
+  # referencing absent blobs. The default upstream build remains unchanged.
+  option(ROCR_DISABLE_GFX117X_IMAGE_BLIT "Disable gfx1170/gfx1171 image blit support" OFF)
+  if(ROCR_DISABLE_GFX117X_IMAGE_BLIT)
+    if(NOT DEFINED TARGET_DEVICES OR TARGET_DEVICES STREQUAL "")
+      message(FATAL_ERROR "Specify TARGET_DEVICES without gfx1170/gfx1171 when disabling their image blits")
+    endif()
+    foreach(target IN LISTS TARGET_DEVICES)
+      if(target MATCHES "^gfx117[01](:|$)")
+        message(FATAL_ERROR "gfx1170/gfx1171 cannot be included when ROCR_DISABLE_GFX117X_IMAGE_BLIT is ON")
+      endif()
+    endforeach()
+    target_compile_definitions(${CORE_RUNTIME_TARGET} PRIVATE ROCR_DISABLE_GFX117X_IMAGE_BLIT)
+  endif()
   ## Image definitons - audit!
   target_compile_definitions(${CORE_RUNTIME_TARGET} PRIVATE
     HSA_IMAGE_SUPPORT
