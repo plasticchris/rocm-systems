@@ -43,6 +43,7 @@
 #include "core/inc/interrupt_signal.h"
 #include "core/inc/runtime.h"
 #include "core/util/locks.h"
+#include "core/util/poll_backoff.h"
 
 namespace rocr {
 namespace core {
@@ -162,7 +163,10 @@ hsa_signal_value_t InterruptSignal::WaitRelaxed(hsa_signal_condition_t condition
   MAKE_SCOPE_GUARD([&]() { waiting_--; });
 
   uint64_t event_age = core::Runtime::runtime_singleton_->KfdVersion().supports_event_age ? 1 : 0;
-  if (!event_age && prior != 0) wait_hint = HSA_WAIT_STATE_ACTIVE;
+  // Multiple waiters must not steal an event notification on old KFDs.
+  // An event-less signal has no notification to steal: keep BLOCKED so its
+  // userspace polling fallback can sleep, even without event-age support.
+  if (event_ != nullptr && !event_age && prior != 0) wait_hint = HSA_WAIT_STATE_ACTIVE;
 
   const timer::fast_clock::time_point start_time = timer::fast_clock::now();
   const timer::fast_clock::duration fast_timeout = timer::GetFastTimeout(timeout);
@@ -195,6 +199,17 @@ hsa_signal_value_t InterruptSignal::WaitRelaxed(hsa_signal_condition_t condition
     if (now - start_time < kMaxElapsed) {
       // Longer timeout with timer for passive waiting
       WaitForValueChange(value, 60000);
+      continue;
+    }
+
+    // EventPool::alloc can exhaust KFD's per-process event capacity. The
+    // signal is still valid, but there is no event to park on even when the
+    // runtime globally supports interrupts. Passing nullptr to the thunk
+    // returns immediately and otherwise turns a BLOCKED wait into a hot spin.
+    // Preserve the initial 200us poll and explicit ACTIVE hint above; only
+    // long, blocked, event-less waits use this bounded polling fallback.
+    if (event_ == nullptr) {
+      os::uSleep(kPollNapFloorUs);
       continue;
     }
 

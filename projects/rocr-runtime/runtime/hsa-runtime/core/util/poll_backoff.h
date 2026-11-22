@@ -30,9 +30,10 @@ inline constexpr int kPollNapFloorUs = 20;
 // (g_use_interrupt_wait == false, e.g. the WSL/dxg thunk). Every signal is
 // polling-only there, so the only cost of a long nap is observation latency of
 // the napping wait itself. Where interrupts are available, callers must not
-// back off at all: a single EopEvent-less signal can force the shared
-// async-events thread into polling, and napping would delay the unrelated
-// interrupt-backed handlers batched onto that same thread.
+// escalate beyond the fixed floor: event-pool exhaustion can force the shared
+// async-events thread into polling, and a long nap would delay unrelated
+// interrupt-backed handlers batched onto that same thread. A fixed-floor nap
+// still prevents an idle core spin in this mixed-interrupt fallback.
 inline constexpr int kPollNapCeilingUs = 2000;
 
 // Given the current nap duration, return the next one: double it, capped at

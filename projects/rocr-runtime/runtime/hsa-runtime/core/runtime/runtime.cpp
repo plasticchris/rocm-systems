@@ -2303,10 +2303,14 @@ void Runtime::AsyncEventsLoop(void* _eventsInfo) {
             }
             break;
           }
-        } else if (polling && !finish && !g_use_interrupt_wait) {
+        } else if (polling && !finish) {
           // No interrupt-backed event is available for at least one pending
           // signal (PrepareInterrupt forced polling) -- on the WSL/dxg thunk
           // that is every signal, since it implements no KFD events at all.
+          // Event-pool exhaustion can also leave a signal without an event
+          // on a native KFD runtime with interrupts enabled. In that mixed
+          // case use only the fixed 20us floor: escalating to 2ms would delay
+          // unrelated interrupt-backed handlers sharing this monitor.
           // Without a sleep this loop monopolizes a CPU core re-scanning the
           // signal values for the whole lifetime of the async-events thread,
           // idle or not; the two async-events threads cost ~2 cores in every
@@ -2319,7 +2323,8 @@ void Runtime::AsyncEventsLoop(void* _eventsInfo) {
           // poll_nap_us above), so the escalation only compounds within a
           // single idle wait batch.
           os::uSleep(poll_nap_us);
-          poll_nap_us = NextPollNapUs(poll_nap_us, kPollNapCeilingUs);
+          poll_nap_us = g_use_interrupt_wait ? kPollNapFloorUs
+                                            : NextPollNapUs(poll_nap_us, kPollNapCeilingUs);
         }
       }
     }
