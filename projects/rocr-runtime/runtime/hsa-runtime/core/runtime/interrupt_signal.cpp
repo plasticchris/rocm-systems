@@ -43,6 +43,7 @@
 #include "core/inc/interrupt_signal.h"
 #include "core/inc/runtime.h"
 #include "core/util/locks.h"
+#include "core/util/eventless_poll.h"
 
 namespace rocr {
 namespace core {
@@ -146,7 +147,8 @@ hsa_signal_value_t InterruptSignal::WaitRelaxed(hsa_signal_condition_t condition
   MAKE_SCOPE_GUARD([&]() { waiting_--; });
 
   uint64_t event_age = core::Runtime::runtime_singleton_->KfdVersion().supports_event_age ? 1 : 0;
-  if (!event_age && prior != 0) wait_hint = HSA_WAIT_STATE_ACTIVE;
+  // Only event-backed waiters can steal a notification on old KFDs.
+  if (event_ != nullptr && !event_age && prior != 0) wait_hint = HSA_WAIT_STATE_ACTIVE;
 
   const timer::fast_clock::time_point start_time = timer::fast_clock::now();
   const timer::fast_clock::duration fast_timeout = timer::GetFastTimeout(timeout);
@@ -183,6 +185,13 @@ hsa_signal_value_t InterruptSignal::WaitRelaxed(hsa_signal_condition_t condition
         // Longer timeout with timer for passive waiting
         timer::DoMwaitx(const_cast<int64_t*>(&signal_.value), 60000, true);
       }
+      continue;
+    }
+
+    // KFD's event pool can be exhausted even with interrupts enabled.
+    // After the normal active window, park blocked waits without an event.
+    if (event_ == nullptr) {
+      os::uSleep(kEventlessPollUs);
       continue;
     }
 

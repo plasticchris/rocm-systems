@@ -82,6 +82,7 @@
 #include "core/inc/hsa_ext_interface.h"
 #include "core/inc/interrupt_signal.h"
 #include "core/inc/signal.h"
+#include "core/util/eventless_poll.h"
 #include "core/util/memory.h"
 #include "core/util/os.h"
 #include "inc/hsa_ven_amd_aqlprofile.h"
@@ -1894,6 +1895,10 @@ void Runtime::AsyncEventsLoop(void* _eventsInfo) {
         if (interrupt_wait) {
           WaitForInterrupt();
           init_age = false;
+        } else if (polling && !finish) {
+          // A signal without an event forces the shared monitor to poll.
+          // Sleep briefly without changing the KFD/event-backed wait path.
+          os::uSleep(kEventlessPollUs);
         }
       }
     }
