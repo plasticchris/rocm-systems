@@ -44,6 +44,11 @@
 #include "core/util/os.h"
 #include "core/util/timer.h"
 
+#include <chrono>
+
+#include "core/util/os.h"
+#include "core/util/poll_backoff.h"
+
 #if defined(__i386__) || defined(__x86_64__)
 #include <mwaitxintrin.h>
 #define MWAITX_ECX_TIMER_ENABLE 0x2  // BIT(1)
@@ -59,13 +64,11 @@ BusyWaitSignal::BusyWaitSignal(SharedSignal* abi_block, bool enableIPC)
 }
 
 hsa_signal_value_t BusyWaitSignal::LoadRelaxed() {
-  return hsa_signal_value_t(
-      atomic::Load(&signal_.value, std::memory_order_relaxed));
+  return hsa_signal_value_t(LoadValue(std::memory_order_relaxed));
 }
 
 hsa_signal_value_t BusyWaitSignal::LoadAcquire() {
-  return hsa_signal_value_t(
-      atomic::Load(&signal_.value, std::memory_order_acquire));
+  return hsa_signal_value_t(LoadValue(std::memory_order_acquire));
 }
 
 void BusyWaitSignal::StoreRelaxed(hsa_signal_value_t value) {
@@ -91,22 +94,15 @@ hsa_signal_value_t BusyWaitSignal::WaitRelaxed(hsa_signal_condition_t condition,
   const timer::fast_clock::time_point start_time = timer::fast_clock::now();
   const timer::fast_clock::duration fast_timeout = timer::GetFastTimeout(timeout);
 
-  // LOCAL: spin-then-sleep. For the first `budget` microseconds the
-  // wait spins freely (preserves low-latency short waits: RCCL all-reduce,
-  // SDMA, small D2H copies). After the budget elapses (e.g. a long vLLM
-  // per-step GPU-completion sync that keeps the host thread waiting the entire
-  // time it is in flight), fall back to a real sleep so the host core is freed
-  // instead of burning 100%. Default budget=0 => pure spin (upstream).
+  // Preserve the launcher's explicit spin budget and fixed 50us nap. With
+  // no budget, upstream's optional yielding poll uses its own hot window and
+  // exponential backoff; absent either opt-in the wait still spins.
   const uint32_t spin_budget_us =
       core::Runtime::runtime_singleton_->flag().signal_wait_spin_budget_us();
-
-  const bool do_sleep_fallback = spin_budget_us > 0;
-  const timer::fast_clock::duration spin_budget =
-      do_sleep_fallback
-          ? timer::duration_from_seconds<timer::fast_clock::duration>(
-                double(spin_budget_us) / 1e6)
-          : timer::fast_clock::duration::zero();
-  const int sleep_step_us = 50;
+  const bool has_budget = spin_budget_us > 0;
+  const auto hot_poll = std::chrono::microseconds(
+      has_budget ? spin_budget_us : HotPollUs(wait_hint == HSA_WAIT_STATE_ACTIVE));
+  unsigned int poll_nap_us = has_budget ? 50 : kPollNapFloorUs;
 
   while (true) {
     if (!IsValid()) return 0;
@@ -117,20 +113,30 @@ hsa_signal_value_t BusyWaitSignal::WaitRelaxed(hsa_signal_condition_t condition,
       return value;
     }
 
-    if (timer::fast_clock::now() - start_time > fast_timeout) {
+    const timer::fast_clock::time_point now = timer::fast_clock::now();
+    if (now - start_time > fast_timeout) {
       return value;
     }
 
     timer::CheckAbortTimeout(start_time, signal_abort_timeout);
 
-    if (do_sleep_fallback &&
-        timer::fast_clock::now() - start_time > spin_budget) {
-      rocr::os::uSleep(sleep_step_us);
+    if ((!has_budget && !g_use_yielding_poll) || now - start_time < hot_poll) {
+      // Use timer-enabled mwaitx for busy waiting
+      WaitForValueChange(value, 60000);
       continue;
     }
 
-    // Keep upstream's architecture-aware mwaitx/umwait implementation.
-    WaitForValueChange(value, 60000);
+    // Past the hot-spin window: nap between scans instead of burning the core.
+    // Never nap past the caller's deadline: clamp to the remaining timeout
+    // (rounded up, so the next scan lands at or just after it).
+    const timer::fast_clock::duration remaining = fast_timeout - (now - start_time);
+    unsigned int nap_us = poll_nap_us;
+    if (remaining < std::chrono::microseconds(nap_us)) {
+      nap_us = static_cast<unsigned int>(
+          std::chrono::ceil<std::chrono::microseconds>(remaining).count());
+    }
+    os::uSleep(nap_us);
+    if (!has_budget) poll_nap_us = NextPollNapUs(poll_nap_us);
   }
 }
 

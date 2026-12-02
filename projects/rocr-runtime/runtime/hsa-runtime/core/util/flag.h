@@ -233,6 +233,10 @@ class Flag {
     var = os::GetEnvVar("HSA_DISABLE_FRAGMENT_ALLOCATOR");
     disable_fragment_alloc_ = (var == "1") ? true : false;
 
+    // Opt-in debug switch: make GPU device-local memory (all pools) non-host-accessible so
+    // that CPU loads/stores fault instead of working through the implicit CPU mapping.
+    device_mem_no_host_access_ = IsEnvVarTruthy("HSA_DEVICE_MEM_NO_HOST_ACCESS");
+
     var = os::GetEnvVar("HSA_ENABLE_SDMA_HDP_FLUSH");
     enable_sdma_hdp_flush_ = (var == "0") ? false : true;
 
@@ -247,6 +251,9 @@ class Flag {
 
     var = os::GetEnvVar("HSA_NO_SCRATCH_THREAD_LIMITER");
     no_scratch_thread_limit_ = (var == "1") ? true : false;
+
+    var = os::GetEnvVar("HSA_FORCE_SCRATCH_DEVICE_SLOTS_DEBUG");
+    force_scratch_device_slots_debug_ = (var == "1") ? true : false;
 
     var = os::GetEnvVar("HSA_DISABLE_IMAGE");
     disable_image_ = (var == "1") ? true : false;
@@ -302,12 +309,16 @@ class Flag {
     var = os::GetEnvVar("HSA_ENABLE_MWAITX");
     enable_mwaitx_ = (var == "0") ? false : true;
 
-    // LOCAL: spin budget (us) for BusyWaitSignal waits before falling
-    // back to uSleep. 0 = pure spin (upstream behavior). Set e.g. 100 to free
-    // host cores from long hsa_signal_wait_scacquire (vLLM per-step GPU sync).
+    // A positive explicit budget retains the local fixed-step policy. Zero
+    // leaves upstream's independently opt-in yielding poll in control.
     var = os::GetEnvVar("HSA_SIGNAL_WAIT_SPIN_BUDGET_US");
-    signal_wait_spin_budget_us_ = var.empty() ? 0 : atoi(var.c_str());
-    if (signal_wait_spin_budget_us_ < 0) signal_wait_spin_budget_us_ = 0;
+    const long spin_budget_us = std::strtol(var.c_str(), nullptr, 10);
+    signal_wait_spin_budget_us_ =
+        spin_budget_us > 0 && static_cast<unsigned long>(spin_budget_us) <= UINT32_MAX
+            ? static_cast<uint32_t>(spin_budget_us) : 0;
+
+    var = os::GetEnvVar("HSA_ENABLE_YIELDING_POLL");
+    enable_yielding_poll_ = (var == "1") ? true : false;
 
     var = os::GetEnvVar("HSA_ENABLE_IPC_MODE_LEGACY");
     enable_ipc_mode_legacy_ = (var == "1") ? true : false;
@@ -445,6 +456,8 @@ class Flag {
 
   bool disable_fragment_alloc() const { return disable_fragment_alloc_; }
 
+  bool device_mem_no_host_access() const { return device_mem_no_host_access_; }
+
   bool rev_copy_dir() const { return rev_copy_dir_; }
 
   bool fine_grain_pcie() const { return fine_grain_pcie_; }
@@ -452,6 +465,8 @@ class Flag {
   bool no_scratch_reclaim() const { return no_scratch_reclaim_; }
 
   bool no_scratch_thread_limiter() const { return no_scratch_thread_limit_; }
+
+  bool force_scratch_device_slots_debug() const { return force_scratch_device_slots_debug_; }
 
   SDMA_OVERRIDE enable_sdma() const { return enable_sdma_; }
 
@@ -510,6 +525,8 @@ class Flag {
   bool override_cpu_affinity() const { return override_cpu_affinity_; }
 
   bool image_print_srd() const { return image_print_srd_; }
+
+  bool enable_yielding_poll() const { return enable_yielding_poll_; }
 
   bool check_mwaitx(bool mwaitx_supported) {
     if (enable_mwaitx_ && !mwaitx_supported) enable_mwaitx_ = false;
@@ -631,10 +648,12 @@ class Flag {
   bool report_tool_register_failures_ = false;
   bool disable_tool_register_ = false;
   bool disable_fragment_alloc_;
+  bool device_mem_no_host_access_ = false;
   bool rev_copy_dir_;
   bool fine_grain_pcie_;
   bool no_scratch_reclaim_;
   bool no_scratch_thread_limit_;
+  bool force_scratch_device_slots_debug_;
   bool disable_image_;
   bool disable_pc_sampling_;
   bool disable_gfx12_strict_ = false;
@@ -647,8 +666,8 @@ class Flag {
   bool override_cpu_affinity_;
   bool image_print_srd_;
   bool enable_mwaitx_;
-
   uint32_t signal_wait_spin_budget_us_ = 0;
+  bool enable_yielding_poll_;
   bool enable_ipc_mode_legacy_;
   bool wait_any_;
   bool dev_mem_queue_buf_;
