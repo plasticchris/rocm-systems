@@ -1077,8 +1077,10 @@ hsa_status_t BlitKernel::GetPatchedBlitObject(const char* agent_name,
     *blit_code_object = ocl_blit_object_gfx1200;
   } else if (sname == "gfx1201") {
     *blit_code_object = ocl_blit_object_gfx1201;
+#ifndef ROCR_NO_GFX13_ASM
   } else if (sname == "gfx1310") {
     *blit_code_object = ocl_blit_object_gfx1310;
+#endif
   } else {
     return HSA_STATUS_ERROR_INVALID_ISA_NAME;
   }

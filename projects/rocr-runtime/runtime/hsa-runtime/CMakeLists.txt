@@ -319,6 +319,13 @@ endif()
 
 target_sources( ${CORE_RUNTIME_TARGET} PRIVATE ${SRCS} ${SRC_OS} ${SRC_XDNA} )
 
+# ROCm 7.2's assembler cannot build gfx1310. Leave full support on by
+# default; explicitly limited builds skip those blobs and reject gfx13 GPUs.
+option(ROCR_ENABLE_GFX13_ASM "Build and expose gfx13 shader support" ON)
+if(NOT ROCR_ENABLE_GFX13_ASM)
+  target_compile_definitions(${CORE_RUNTIME_TARGET} PRIVATE ROCR_NO_GFX13_ASM)
+endif()
+
 ## Depend on trap handler target.
 add_subdirectory( ${CMAKE_CURRENT_SOURCE_DIR}/core/runtime/trap_handler )
 add_dependencies( ${CORE_RUNTIME_TARGET} amd_trap_handler_v2 )

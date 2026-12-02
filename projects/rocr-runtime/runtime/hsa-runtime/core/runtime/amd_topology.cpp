@@ -153,6 +153,14 @@ GpuAgent* DiscoverGpu(HSAuint32 node_id, HsaNodeProperties& node_prop, bool xnac
       // Ignore non GPUs.
       return nullptr;
   }
+#ifdef ROCR_NO_GFX13_ASM
+  if (node_prop.EngineId.ui32.Major >= 13 ||
+      node_prop.OverrideEngineId.ui32.Major >= 13) {
+    fprintf(stderr, "ROCr: %s not exposed: built without gfx13 shaders\n",
+            GpuNodeDescription(node_id, node_prop).c_str());
+    return nullptr;
+  }
+#endif
   try {
     gpu = new GpuAgent(node_id, node_prop, xnack_mode,
                        core::Runtime::runtime_singleton_->gpu_agents().size(), driver_type);

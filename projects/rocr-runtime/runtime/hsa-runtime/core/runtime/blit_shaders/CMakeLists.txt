@@ -53,6 +53,10 @@ set (TARGET_DEVS "gfx900;gfx1010;gfx1030;gfx1100;gfx1200;gfx1250;gfx1310")
 
 # Set the postfix for each target device
 set (POSTFIX "9;1010;10;11;12;1250;13")
+if(NOT ROCR_ENABLE_GFX13_ASM)
+  list(REMOVE_AT TARGET_DEVS -1)
+  list(REMOVE_AT POSTFIX -1)
+endif()
 
 # If verbose output is enabled, print paths and target devices
 if(${CMAKE_VERBOSE_MAKEFILE})

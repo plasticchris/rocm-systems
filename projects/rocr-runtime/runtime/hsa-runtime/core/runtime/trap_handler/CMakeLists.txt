@@ -57,6 +57,11 @@ set (TARGET_DEVS "gfx900;gfx942;gfx950;gfx1010;gfx1030;gfx1100;gfx1200;gfx1250;g
 set (POSTFIX "9;942;950;1010;10;11;12;1250;1250_rev0;13")
 set (SOURCE_SUFFIX ";;;;;;_gfx12;_gfx12;_gfx12;_gfx13")
 set (ASM_DEFSYM ";;;;;;;;HAVE_VOP3PX_FIXUP=1;")
+if(NOT ROCR_ENABLE_GFX13_ASM)
+  foreach(list_name TARGET_DEVS POSTFIX SOURCE_SUFFIX ASM_DEFSYM)
+    list(REMOVE_AT ${list_name} -1)
+  endforeach()
+endif()
 
 # The four lists above are indexed in parallel, so a miscounted separator in
 # any one of them silently pairs a value with the wrong target rather than

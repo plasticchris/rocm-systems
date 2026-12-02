@@ -416,7 +416,11 @@ void GpuAgent::AssembleShader(const char* func_name, AssembleTarget assemble_tar
            {kCodeTrapHandlerV2_12, sizeof(kCodeTrapHandlerV2_12), 2, 4},    // gfx12
            {kCodeTrapHandlerV2_1250, sizeof(kCodeTrapHandlerV2_1250), 2, 4},  // gfx1250 rev 1+
            {kCodeTrapHandlerV2_1250_rev0, sizeof(kCodeTrapHandlerV2_1250_rev0), 2, 4},  // gfx1250 rev 0
+#ifndef ROCR_NO_GFX13_ASM
            {kCodeTrapHandlerV2_13, sizeof(kCodeTrapHandlerV2_13), 2, 4},    // gfx13
+#else
+           {NULL, 0, 0, 0},                                               // gfx13 not exposed
+#endif
        }},
       {"CopyAligned",
        {
@@ -431,7 +435,11 @@ void GpuAgent::AssembleShader(const char* func_name, AssembleTarget assemble_tar
            {kCodeCopyAligned12, sizeof(kCodeCopyAligned12), 32, 12},        // gfx12
            {kCodeCopyAligned1250, sizeof(kCodeCopyAligned1250), 32, 12},    // gfx1250
            {NULL, 0, 0, 0},                                                 // gfx1250_rev0 (no revision-specific blob)
+#ifndef ROCR_NO_GFX13_ASM
            {kCodeCopyAligned13, sizeof(kCodeCopyAligned13), 32, 12},        // gfx13
+#else
+           {NULL, 0, 0, 0},                                               // gfx13 not exposed
+#endif
        }},
       {"CopyMisaligned",
        {
@@ -446,7 +454,11 @@ void GpuAgent::AssembleShader(const char* func_name, AssembleTarget assemble_tar
            {kCodeCopyMisaligned12, sizeof(kCodeCopyMisaligned12), 23, 10},  // gfx12
            {kCodeCopyMisaligned1250, sizeof(kCodeCopyMisaligned1250), 23, 10},  // gfx1250
            {NULL, 0, 0, 0},                                                     // gfx1250_rev0 (no revision-specific blob)
+#ifndef ROCR_NO_GFX13_ASM
            {kCodeCopyMisaligned13, sizeof(kCodeCopyMisaligned13), 23, 10},  // gfx13
+#else
+           {NULL, 0, 0, 0},                                               // gfx13 not exposed
+#endif
        }},
       {"Fill",
        {
@@ -461,7 +473,11 @@ void GpuAgent::AssembleShader(const char* func_name, AssembleTarget assemble_tar
            {kCodeFill12, sizeof(kCodeFill12), 19, 8},                       // gfx12
            {kCodeFill1250, sizeof(kCodeFill1250), 19, 8},                   // gfx1250
            {NULL, 0, 0, 0},                                                 // gfx1250_rev0 (no revision-specific blob)
+#ifndef ROCR_NO_GFX13_ASM
            {kCodeFill13, sizeof(kCodeFill13), 19, 8},                       // gfx13
+#else
+           {NULL, 0, 0, 0},                                               // gfx13 not exposed
+#endif
        }}};
 
   auto compiled_shader_it = compiled_shaders.find(func_name);
